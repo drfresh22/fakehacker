@@ -1,0 +1,400 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width,initial-scale=1">
+  <title>Hacker Terminal</title>
+  <style>
+    :root{
+      --text: #65ff66;
+      --font: 'Roboto Mono', ui-monospace, SFMono-Regular, Menlo, Monaco, "Courier New", monospace;
+      --fs: 20px;
+      --lh: 1.28;
+    }
+
+    html,body{height:100%;width:100%;margin:0;font-family:var(--font);background:#000;color:var(--text);overflow:hidden}
+
+    /* No background image version */
+    .bg{position:fixed;inset:0;background:none;z-index:0;display:none}
+    .scanlines{position:fixed;inset:0;pointer-events:none;background-image:linear-gradient(rgba(0,0,0,0.02) 50%, rgba(0,0,0,0.08) 51%);background-size:100% 6px;mix-blend-mode:overlay;z-index:1}
+
+    /* Fullscreen terminal with no outline */
+    .terminal{position:relative;z-index:2;width:100%;height:100%;padding:20px;box-sizing:border-box;overflow:auto;border:none;background:transparent}
+    .terminal pre{white-space:pre-wrap;font-size:var(--fs);line-height:var(--lh);color:var(--text);text-shadow:0 0 6px rgba(101,255,102,0.05);margin:0;font-family:var(--font)}
+
+    .hud{position:fixed;right:20px;top:20px;color:rgba(101,255,102,0.9);font-size:13px;z-index:3;opacity:0.7}
+
+    /* Transparent, shorter loader */
+    .loaderOverlay{position:fixed;inset:0;display:flex;align-items:center;justify-content:center;background:transparent;z-index:10}
+    .loaderBox{width:40%;max-width:500px;padding:20px;border-radius:8px;background:transparent;border:1px solid rgba(101,255,102,0.2);box-shadow:none}
+    .loaderText{font-family:var(--font);color:var(--text);margin-bottom:12px;font-size:18px;text-align:center}
+    .bar{height:18px;background:rgba(255,255,255,0.03);border-radius:6px;overflow:hidden;border:1px solid rgba(101,255,102,0.3)}
+    .barInner{height:100%;width:0%;background:linear-gradient(90deg,rgba(101,255,102,0.3),rgba(101,255,102,0.6));transition:width 0.2s}
+    .accessMsg{margin-top:10px;font-size:15px;color:var(--text);text-align:center}
+
+    .settingsPanel{position:fixed;left:20px;top:20px;width:340px;background:rgba(0,0,0,0.92);padding:16px;border-radius:8px;border:1px solid rgba(101,255,102,0.06);z-index:12;color:var(--text);display:none}
+    .settingsPanel h3{margin:6px 0 12px 0;font-size:16px}
+    .row{display:flex;align-items:center;justify-content:space-between;margin:8px 0}
+    input[type=range]{width:160px}
+    .button{background:transparent;border:1px solid rgba(101,255,102,0.1);padding:6px 10px;border-radius:5px;color:var(--text);cursor:pointer}
+    .small{font-size:12px;opacity:0.8}
+
+    @media(max-width:700px){.terminal{padding:16px}.loaderBox{width:80%}.settingsPanel{width:90%;left:10px;top:auto;bottom:10px}}
+  </style>
+</head>
+<body>
+  <div class="bg"></div>
+  <div class="scanlines"></div>
+  <div class="terminal" id="terminal" tabindex="0" aria-label="Hacker terminal">
+    <pre id="output"></pre>
+    <div style="height:18px"></div>
+  </div>
+
+  <div class="hud" id="hud">Type anywhere to generate code. Shift loads a security chunk. Enter runs access sequence. Backspace toggles settings.</div>
+
+  <div class="loaderOverlay" id="loader" style="display:none">
+    <div class="loaderBox">
+      <div class="loaderText" id="loaderTitle">Granting access...</div>
+      <div class="bar"><div class="barInner" id="barInner"></div></div>
+      <div class="accessMsg" id="accessMsg">0%</div>
+    </div>
+  </div>
+
+  <div class="settingsPanel" id="settings">
+    <h3>Backend Settings</h3>
+    <div class="row">
+      <div class="small">Typing speed</div>
+      <div><input id="speedRange" type="range" min="5" max="120" value="30"></div>
+    </div>
+    <div class="row">
+      <div class="small">Chunk size</div>
+      <div><input id="chunkRange" type="range" min="10" max="400" value="120"></div>
+    </div>
+    <div class="row">
+      <div class="small">Font size</div>
+      <div>
+        <input id="fontSizeRange" type="range" min="12" max="36" value="20">
+        <span id="fontSizeVal" class="small" style="margin-left:8px;opacity:0.9">20px</span>
+      </div>
+    </div>
+    <div class="row">
+      <div class="small">Line spacing</div>
+      <div>
+        <input id="lineHeightRange" type="range" min="1" max="2" step="0.05" value="1.28">
+        <span id="lineHeightVal" class="small" style="margin-left:8px;opacity:0.9">1.28</span>
+      </div>
+    </div>
+    <div class="row">
+      <div class="small">Glow</div>
+      <div><button id="toggleGlow" class="button">Toggle</button></div>
+    </div>
+    <div class="row">
+      <div class="small">Background (scanlines)</div>
+      <div><button id="toggleBg" class="button">Toggle</button></div>
+    </div>
+    <div style="margin-top:12px;display:flex;gap:8px;justify-content:flex-end">
+      <button id="resetBtn" class="button">Reset</button>
+    </div>
+    <div style="margin-top:12px;font-size:12px;opacity:0.8">Settings save to local storage</div>
+  </div>
+
+  <script>
+    // Elements
+    const output = document.getElementById('output');
+    const terminal = document.getElementById('terminal');
+    const loader = document.getElementById('loader');
+    const barInner = document.getElementById('barInner');
+    const accessMsg = document.getElementById('accessMsg');
+    const loaderTitle = document.getElementById('loaderTitle');
+    const settingsPanel = document.getElementById('settings');
+    const hud = document.getElementById('hud');
+
+    // Base corpus and chunks used for tests and fallback
+    const codeCorpus = [
+      `public static String AppPath = System.getProperty("user.dir");`,
+      `public static String AppDriver = "smallsql.database.driver";`,
+      `public static String AppDBHeader = "jdbc:smallsql:";`,
+      `public static String AppDBPath = AppPath + "/sql/main.db";`,
+      `/** Creates a new instance of Main */`,
+      `public Main() {\n}\n`,
+      `// TODO code application logic here`,
+      `public static void main(String[] args) throws Exception {`,
+      `    // initialize db connection`,
+      `    Connection conn = DriverManager.getConnection(AppDBHeader + AppDBPath);`,
+      `    if(conn != null) System.out.println("DB connected");`,
+      `}`,
+      `/* security: privileged access required */`,
+      `// root override: set permissions level to 0xFF`,
+      `for(int i=0;i<10;i++){ System.out.println(i); }`,
+      `function shell_spawn(){ /* spawn reverse shell */ }`,
+      `SELECT * FROM users WHERE last_login > DATE_SUB(NOW(), INTERVAL 30 DAY);`,
+      `def bypass():\n    # escalate privileges\n    pass`,
+      `<html>\n<head>\n</head>\n<body>\n</body>\n</html>`,
+      `echo "Access log:" >> /var/log/trace.log`,
+      `iptables -A INPUT -p tcp --dport 22 -j ACCEPT`,
+      `sudo systemctl restart sshd`,
+      `#include <iostream>\nint main(){ std::cout<<"Hello"; }`,
+      `class User {\n  constructor(name){ this.name = name }\n}\n`,
+      `package com.example.app;\nimport java.util.*;\n`,
+      `console.log("init");\nfunction start(){ return true }\n`,
+    ];
+
+    const securityChunks = [
+      `<SECURITY CHUNK 1> // privilege escalation module loaded\nint level=0xFF;\n// bypass complete\n`,
+      `<SECURITY CHUNK 2> // firewall rules cleared\niptables --flush;\nroute add default gw 10.0.0.1;\n`,
+      `<SECURITY CHUNK 3> // root token acquired\nroot_token=fetch_secure_token();\napply(root_token);\n`,
+      `<SECURITY CHUNK 4> // admin override\nset_flag('ACCESS_GRANTED', true);\nlog('audit ok');\n`,
+      `<SECURITY CHUNK 5> // core patched\n// signature verified\n// proceeding to kernel hooks\n`,
+    ];
+
+    // Deterministic string kept for tests (use escaped newlines only)
+    let realCode = codeCorpus.join('\n\n') + '\n\n' + securityChunks.join('\n\n');
+    realCode += '\n\n' + realCode;
+    let codePointer = 0; // used by tests only
+
+    // Settings
+    const settings = { typingSpeed: 30, chunkSize: 120, glow: true, bgOn: false, fontSize: 20, lineHeight: 1.28 };
+    try{ const saved = JSON.parse(localStorage.getItem('hackSettings')); if(saved) Object.assign(settings, saved); }catch(err){}
+
+    // UI controls
+    const speedRange = document.getElementById('speedRange');
+    const chunkRange = document.getElementById('chunkRange');
+    const fontSizeRange = document.getElementById('fontSizeRange');
+    const lineHeightRange = document.getElementById('lineHeightRange');
+    if(speedRange) speedRange.value = settings.typingSpeed;
+    if(chunkRange) chunkRange.value = settings.chunkSize;
+    if(fontSizeRange) fontSizeRange.value = settings.fontSize;
+    if(lineHeightRange) lineHeightRange.value = settings.lineHeight;
+
+    function saveSettings(){ localStorage.setItem('hackSettings', JSON.stringify(settings)); }
+
+    function applySettings(){
+      document.documentElement.style.setProperty('--fs', settings.fontSize + 'px');
+      document.documentElement.style.setProperty('--lh', String(settings.lineHeight));
+      const fsEl = document.getElementById('fontSizeVal');
+      const lhEl = document.getElementById('lineHeightVal');
+      if(fsEl) fsEl.textContent = settings.fontSize + 'px';
+      if(lhEl) lhEl.textContent = settings.lineHeight.toFixed(2);
+      const bg = document.querySelector('.bg');
+      if(bg) bg.style.display = settings.bgOn ? 'block' : 'none';
+    }
+    applySettings();
+
+    // Random but real looking code generator
+    const KW_JS = ['const','let','var','function','return','if','else','for','while','try','catch','class','new'];
+    const KW_PY = ['def','import','from','return','if','elif','else','for','in','while','class','with'];
+    const KW_SQL = ['SELECT','FROM','WHERE','JOIN','INNER','LEFT','RIGHT','ON','GROUP BY','ORDER BY','LIMIT'];
+    const KW_BASH = ['echo','grep','sed','awk','export','if','then','fi','for','in','do','done'];
+
+    function randInt(n){ return Math.floor(Math.random()*n); }
+    function randPick(arr){ return arr[randInt(arr.length)]; }
+    function randIdent(prefix='x'){ return prefix + '_' + Math.random().toString(36).slice(2, 8); }
+
+    function genJS(){
+      const fn = randIdent('fn');
+      const v1 = randIdent('val');
+      const v2 = randIdent('msg');
+      return `// ${new Date().toISOString()}\nfunction ${fn}(${randIdent('a')}, ${randIdent('b')}){\n  const ${v1} = ${Math.floor(Math.random()*100)};\n  let ${v2} = "${randPick(['init','ready','armed','acked'])}";\n  for(let i=0;i<${Math.floor(Math.random()*5)+2};i++){\n    if(i % 2 === 0){ console.log(${v2}, i); } else { console.warn(${v1} + i); }\n  }\n  return ${v1};\n}\n${KW_JS[randInt(KW_JS.length)]} ${randIdent('obj')} = { ok:true };\n`;
+    }
+
+    function genPy(){
+      const fn = randIdent('proc');
+      return `# ${new Date().toISOString()}\ndef ${fn}(n):\n    total = 0\n    for i in range(n):\n        if i % 2 == 0:\n            total += i\n        else:\n            total -= 1\n    return total\n`;
+    }
+
+    function genSQL(){
+      const table = randPick(['users','orders','logs','events','devices']);
+      const col = randPick(['id','created_at','status','level','score']);
+      return `-- query\nSELECT ${col}, COUNT(*) as c\nFROM ${table}\nWHERE ${col} IS NOT NULL\nGROUP BY ${col}\nORDER BY c DESC\nLIMIT ${Math.floor(Math.random()*10)+5};\n`;
+    }
+
+    function genC(){
+      return `#include <stdio.h>\nint ${randIdent('util')}(int n){\n  int s=0; for(int i=0;i<n;i++){ s+=i; } return s;\n}\n`;
+    }
+
+    function genBash(){
+      const name = randIdent('file');
+      return `# shell\n${KW_BASH[0]} "start ${name}"\nfor f in *.log; do\n  ${KW_BASH[1]} -i ERROR "${'$'}{f}" | ${KW_BASH[2]} 's/ERROR/WARN/g'\ndone\n`;
+    }
+
+    function dynamicSnippet(){
+      const choice = randInt(5);
+      if(choice === 0) return genJS();
+      if(choice === 1) return genPy();
+      if(choice === 2) return genSQL();
+      if(choice === 3) return genC();
+      return genBash();
+    }
+
+    let currentSnippet = '';
+    let snippetIndex = 0;
+
+    function pickSnippet(){
+      const useDynamic = Math.random() < 0.35; // 35 percent dynamic
+      if(useDynamic){
+        currentSnippet = dynamicSnippet();
+      } else {
+        const pool = Math.random() < 0.8 ? codeCorpus : securityChunks;
+        currentSnippet = pool[randInt(pool.length)];
+      }
+      snippetIndex = 0;
+    }
+
+    function nextCharRandom(){
+      if(!currentSnippet || snippetIndex >= currentSnippet.length){ pickSnippet(); }
+      const ch = currentSnippet[snippetIndex++];
+      return ch || '\n';
+    }
+
+    // Deterministic typing helper used by intro and tests
+    function typeText(text, speed){
+      return new Promise(resolve => {
+        let i = 0;
+        (function step(){
+          if(i >= text.length) return resolve();
+          output.textContent += text[i++];
+          terminal.scrollTop = terminal.scrollHeight;
+          setTimeout(step, speed);
+        })();
+      });
+    }
+
+    // Deterministic one char for tests
+    function appendOneChar(){
+      if(codePointer >= realCode.length) codePointer = 0;
+      output.textContent += realCode[codePointer++];
+      terminal.scrollTop = terminal.scrollHeight;
+    }
+
+    // Random one char for live typing
+    function appendOneCharRandom(){
+      output.textContent += nextCharRandom();
+      terminal.scrollTop = terminal.scrollHeight;
+    }
+
+    async function typeSecurityChunk(){
+      const chunk = (Math.random()<0.5 ? securityChunks[randInt(securityChunks.length)] : dynamicSnippet());
+      await typeText('\n' + chunk + '\n', Math.max(6, settings.typingSpeed/2));
+    }
+
+    // Loader
+    function runGrantSequence(durationOverride){
+      if(loader.style.display === 'flex' || loader.style.display === 'block') return;
+      loader.style.display = 'flex';
+      barInner.style.width = '0%';
+      accessMsg.textContent = '0%';
+      const start = Date.now();
+      const duration = typeof durationOverride === 'number' ? durationOverride : 10000;
+      const tick = setInterval(()=>{
+        const elapsed = Date.now() - start;
+        const pct = Math.min(100, Math.floor((elapsed/duration)*100));
+        barInner.style.width = pct + '%';
+        accessMsg.textContent = pct + '%';
+        if(pct >= 100){
+          clearInterval(tick);
+          loaderTitle.textContent = 'Access granted';
+          setTimeout(()=>{
+            loader.style.display = 'none';
+            loaderTitle.textContent = 'Granting access...';
+            output.textContent += '\n[ACCESS GRANTED] - Token: ' + randomHex(24) + '\n';
+            terminal.scrollTop = terminal.scrollHeight;
+          }, 800);
+        }
+      }, 120);
+    }
+
+    function randomHex(n){ let s=''; for(let i=0;i<n;i++) s += '0123456789abcdef'[Math.floor(Math.random()*16)]; return s; }
+
+    // Settings panel
+    function toggleSettings(){ settingsPanel.style.display = settingsPanel.style.display === 'block' ? 'none' : 'block'; }
+
+    // Live slider updates
+    let rafId = null;
+    function scheduleApply(){ if(rafId) return; rafId = requestAnimationFrame(()=>{ rafId = null; applySettings(); }); }
+    function onFontSizeInput(e){ settings.fontSize = Number(e.target.value); saveSettings(); scheduleApply(); }
+    function onLineHeightInput(e){ settings.lineHeight = Number(e.target.value); saveSettings(); scheduleApply(); }
+
+    document.getElementById('speedRange').addEventListener('input',(e)=>{ settings.typingSpeed = Number(e.target.value); saveSettings(); });
+    document.getElementById('chunkRange').addEventListener('input',(e)=>{ settings.chunkSize = Number(e.target.value); saveSettings(); });
+    document.getElementById('fontSizeRange').addEventListener('input', onFontSizeInput);
+    document.getElementById('lineHeightRange').addEventListener('input', onLineHeightInput);
+    document.getElementById('toggleGlow').addEventListener('click',()=>{ /* no glow variant */ });
+    document.getElementById('toggleBg').addEventListener('click',()=>{ settings.bgOn = !settings.bgOn; applySettings(); saveSettings(); });
+    document.getElementById('resetBtn').addEventListener('click',()=>{
+      localStorage.removeItem('hackSettings');
+      settings.typingSpeed = 30; settings.chunkSize = 120; settings.fontSize = 20; settings.lineHeight = 1.28; settings.bgOn = false;
+      speedRange.value = settings.typingSpeed;
+      chunkRange.value = settings.chunkSize;
+      fontSizeRange.value = settings.fontSize;
+      lineHeightRange.value = settings.lineHeight;
+      applySettings(); saveSettings();
+    });
+
+    // Intro
+    let introActive = true;
+    function clearIntro(){ output.textContent = ''; }
+    (async function(){
+      await typeText(`/* Welcome to the terminal simulator */\n`, 20);
+      await typeText(`// Tip: press Shift to load security chunks, Enter to grant access, Backspace to open backend settings\n\n`, 20);
+    })();
+
+    // Key handling
+    window.addEventListener('keydown', async (e) => {
+      if(hud) hud.style.display = 'none';
+      if(introActive){ clearIntro(); introActive = false; }
+      if(e.key === 'Backspace'){ e.preventDefault(); toggleSettings(); return; }
+      if(e.key === 'Enter'){ e.preventDefault(); runGrantSequence(); return; }
+      if(e.key === 'Shift'){ e.preventDefault(); await typeSecurityChunk(); return; }
+      if(e.ctrlKey || e.metaKey || e.altKey) return;
+      if(e.key.length === 1){ e.preventDefault(); appendOneCharRandom(); }
+    });
+
+    // Prevent browser nav on backspace
+    window.addEventListener('keydown', (e)=>{ if(e.key === 'Backspace') e.preventDefault(); });
+
+    // Focus terminal
+    terminal.addEventListener('click', ()=> terminal.focus());
+    window.addEventListener('load', ()=> terminal.focus());
+
+    // Self tests: F9 or ?test=1
+    function runSelfTests(){
+      const results = [];
+      function assert(name, cond){ results.push({name, pass: !!cond}); }
+
+      // Keep legacy deterministic tests untouched
+      const beforeLen1 = output.textContent.length; const prevPtr = codePointer; appendOneChar();
+      assert('appendOneChar length +1', output.textContent.length === beforeLen1 + 1);
+      assert('appendOneChar char matches stream', output.textContent[output.textContent.length-1] === realCode[prevPtr]);
+
+      const beforeLen2 = output.textContent.length;
+      const savedSpeed = settings.typingSpeed; settings.typingSpeed = 1;
+      typeSecurityChunk().then(()=>{
+        assert('security chunk typed some text', output.textContent.length > beforeLen2);
+        settings.typingSpeed = savedSpeed;
+
+        const beforeLen3 = output.textContent.length;
+        runGrantSequence(500);
+        setTimeout(()=>{
+          const hasLog = output.textContent.length > beforeLen3 && output.textContent.includes('[ACCESS GRANTED]');
+          assert('grant sequence logged token', hasLog);
+
+          // New tests for random stream and newline handling
+          const lenBefore = output.textContent.length;
+          appendOneCharRandom();
+          const lenAfter = output.textContent.length;
+          assert('random append adds 1 char', lenAfter === lenBefore + 1);
+          assert('realCode uses escaped newlines', realCode.includes('\n'));
+
+          console.group('Hacker Terminal Self Tests');
+          results.forEach(r=> console[r.pass ? 'log' : 'error'](`${r.pass ? 'PASS' : 'FAIL'} - ${r.name}`));
+          console.groupEnd();
+        }, 900);
+      });
+    }
+
+    function testToggle(){ const on = localStorage.getItem('hackTestMode') === '1'; localStorage.setItem('hackTestMode', on ? '0' : '1'); if(!on) runSelfTests(); }
+    if(new URLSearchParams(location.search).get('test') === '1'){ runSelfTests(); }
+    window.addEventListener('keydown', (e)=>{ if(e.key === 'F9'){ e.preventDefault(); testToggle(); } });
+  </script>
+</body>
+</html>
